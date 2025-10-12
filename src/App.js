@@ -1052,7 +1052,7 @@ const useScrollReveal = (options = { threshold: 0.15, rootMargin: '0px 0px -15% 
 };
 
 // ----------------------------------------------------------------------
-// --- SCROLL REVEAL WRAPPER COMPONENT (The Wrapper) 🎁 ---
+// --- SCROLL REVEAL WRAPPER COMPONENT (The Wrapper) ---
 // ----------------------------------------------------------------------
 
 /**
@@ -1198,79 +1198,216 @@ const AboutSection = () => {
 
 // Camera Section Component
 const CameraSection = () => {
+  const [status, setStatus] = useState("Not connected");
+  const [targets, setTargets] = useState("");
   const [isActive, setIsActive] = useState(false);
+  const videoRef = useRef(null);
+  const wsRef = useRef(null);
+  const streamRef = useRef(null);
+
+  // Start Camera and WebSocket Connection
+  const handleStartCamera = async () => {
+    if (isActive) {
+      // Stop camera and disconnect websocket
+      setIsActive(false);
+      if (wsRef.current) wsRef.current.close();
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+      }
+      setStatus("❌ Disconnected from backend");
+      return;
+    }
+
+    // Parse user input objects
+    const targetObjects = targets
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+
+    if (targetObjects.length === 0) {
+      alert("Enter at least one object!");
+      return;
+    }
+
+    try {
+      // Connect WebSocket
+      const ws = new WebSocket("ws://localhost:8000/ws");
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        setStatus("✅ Connected to backend");
+        ws.send(JSON.stringify({ target_objects: targetObjects }));
+        setIsActive(true);
+      };
+
+      ws.onclose = () => setStatus("❌ Disconnected from backend");
+      ws.onerror = () => setStatus("⚠️ WebSocket error");
+
+      ws.onmessage = (event) => {
+        // Play received audio feedback
+        const audioBlob = new Blob([event.data], { type: "audio/wav" });
+        const audio = new Audio(URL.createObjectURL(audioBlob));
+        audio.play();
+      };
+
+      // Access camera
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      streamRef.current = stream;
+      if (videoRef.current) videoRef.current.srcObject = stream;
+
+      await new Promise((resolve) => {
+        if (videoRef.current) videoRef.current.onloadedmetadata = resolve;
+      });
+
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d");
+
+      // Send frames to backend every 7 seconds
+      const interval = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN && videoRef.current) {
+          canvas.width = videoRef.current.videoWidth;
+          canvas.height = videoRef.current.videoHeight;
+          ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
+
+          canvas.toBlob(
+            (blob) => {
+              if (blob) blob.arrayBuffer().then((buffer) => ws.send(buffer));
+            },
+            "image/jpeg",
+            0.6
+          );
+        }
+      }, 7000);
+
+      // Cleanup when disconnected
+      ws.onclose = () => {
+        clearInterval(interval);
+        setStatus("❌ Disconnected from backend");
+        setIsActive(false);
+      };
+    } catch (err) {
+      console.error("Camera error:", err);
+      setStatus("🚫 Camera access denied or unavailable");
+    }
+  };
 
   return (
-      <section id="camera" className="section section-blue">
-          <ScrollReveal>
-              <div className="camera-container">
-                  <div className="section-header">
-                      <h2 className="section-title">Try Our AI Vision System</h2>
-                      <p className="section-subtitle">
-                          Point your camera at any object and get instant audio feedback
-                      </p>
-                  </div>
-                  
-                  <div className="camera-card" style={{ maxWidth: '720px', margin: '0 auto' }}>
-                      <div className="camera-view">
-                          <div className="camera-content">
-                              {isActive ? (
-                                  <div className="camera-status">
-                                      <div className="camera-icon-active">
-                                          <Camera style={{ height: '96px', width: '96px', color: '#4ade80', margin: '0 auto 1rem' }} />
-                                      </div>
-                                      <p style={{ color: 'white', fontSize: '1.25rem', fontWeight: 600 }}>Camera Active</p>
-                                      <p style={{ color: '#9ca3af', marginTop: '0.5rem' }}>Detecting objects in real-time...</p>
-                                  </div>
-                              ) : (
-                                  <div className="camera-status">
-                                      <Camera style={{ height: '96px', width: '96px', color: '#4b5563', margin: '0 auto 1rem' }} />
-                                      <p style={{ color: '#9ca3af', fontSize: '1.25rem' }}>Camera Ready</p>
-                                      <p style={{ color: '#6b7280', marginTop: '0.5rem' }}>Click activate to start detection</p>
-                                  </div>
-                              )}
-                          </div>
-                          
-                          {isActive && (
-                              <>
-                                  <div className="camera-live-badge">
-                                      <span className="camera-live-dot"></span>
-                                      LIVE
-                                  </div>
-                                  <div className="camera-overlay">
-                                      <p style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: '0.25rem' }}>Detected Objects:</p>
-                                      <p style={{ color: '#4ade80' }}>Ready to detect objects...</p>
-                                  </div>
-                              </>
-                          )}
-                      </div>
-                      
-                      <div className="camera-buttons">
-                          <button
-                              onClick={() => setIsActive(!isActive)}
-                              className={`btn-camera ${isActive ? 'btn-stop' : 'btn-start'}`}
-                          >
-                              {isActive ? 'Stop Detection' : 'Activate Camera'}
-                          </button>
-                          <button
-                              className="btn-camera btn-capture"
-                              disabled={!isActive}
-                          >
-                              Capture
-                          </button>
-                      </div>
-                      
-                      <div className="camera-note">
-                          <p>
-                              <span style={{ fontWeight: 'bold' }}>Note:</span> AI model integration will enable real-time object detection with audio feedback
-                          </p>
-                      </div>
-                  </div>
-              </div>
-          </ScrollReveal>
-      </section>
+    <section id="camera" className="section section-blue">
+      <ScrollReveal>
+        <div className="camera-container">
+          <div className="section-header">
+            <h2 className="section-title">Try Our AI Vision System</h2>
+            <p className="section-subtitle">
+              Point your camera at any object and get instant audio feedback
+            </p>
+          </div>
+
+          <div
+            className="camera-card"
+            style={{ maxWidth: "720px", margin: "0 auto", textAlign: "center" }}
+          >
+            <div className="camera-view" style={{ marginBottom: "1rem" }}>
+              <video
+                ref={videoRef}
+                autoPlay
+                playsInline
+                style={{
+                  width: "100%",
+                  borderRadius: "12px",
+                  border: "2px solid #1e293b",
+                  display: isActive ? "block" : "none",
+                }}
+              />
+              {!isActive && (
+                <div className="camera-status">
+                  <Camera
+                    style={{
+                      height: "96px",
+                      width: "96px",
+                      color: "#4b5563",
+                      margin: "0 auto 1rem",
+                    }}
+                  />
+                  <p style={{ color: "#9ca3af", fontSize: "1.25rem" }}>
+                    Camera Ready
+                  </p>
+                  <p style={{ color: "#6b7280", marginTop: "0.5rem" }}>
+                    Enter objects and click start to begin detection
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="camera-input" style={{ marginBottom: "1rem" }}>
+              <label
+                htmlFor="target"
+                style={{
+                  display: "block",
+                  color: "white",
+                  fontWeight: 500,
+                  marginBottom: "0.25rem",
+                }}
+              >
+                Enter objects to detect (comma-separated):
+              </label>
+              <input
+                type="text"
+                id="target"
+                value={targets}
+                onChange={(e) => setTargets(e.target.value)}
+                placeholder="person,dog"
+                style={{
+                  width: "100%",
+                  padding: "0.6rem",
+                  borderRadius: "8px",
+                  border: "1px solid #374151",
+                  backgroundColor: "#0f172a",
+                  color: "white",
+                }}
+              />
+            </div>
+
+            <div className="camera-buttons" style={{ marginBottom: "1rem" }}>
+              <button
+                id="startBtn"
+                onClick={handleStartCamera}
+                className={`btn-camera ${isActive ? "btn-stop" : "btn-start"}`}
+                style={{
+                  padding: "0.75rem 1.5rem",
+                  borderRadius: "8px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                {isActive ? "Stop Camera" : "Start Camera"}
+              </button>
+            </div>
+
+            <p
+              id="status"
+              style={{
+                color: "#9ca3af",
+                marginTop: "0.75rem",
+                fontSize: "0.95rem",
+              }}
+            >
+              {status}
+            </p>
+
+            <div className="camera-note" style={{ marginTop: "1rem" }}>
+              <p>
+                <strong>Note:</strong> Once activated, the camera will send
+                frames to your AI backend for object detection and play audio
+                feedback automatically.
+              </p>
+            </div>
+          </div>
+        </div>
+      </ScrollReveal>
+    </section>
   );
 };
+
 // Features Section Component (Uses stagger for features grid)
 const FeaturesSection = () => {
     const features = [
